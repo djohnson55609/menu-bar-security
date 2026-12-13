@@ -17,7 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // Auto-refresh timer for real-time monitoring.
     private var statusTimer: Timer?
 
-    private let startupItems = ScanWindowController()
+    private let startupItems = ScanWindowController.startupItems()
+    private let privacy = ScanWindowController.privacyPermissions()
 
     // Security checks run serially on this queue, never on the main thread.
     private let checkQueue = DispatchQueue(label: "security-check", qos: .utility)
@@ -32,7 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - NSApplicationDelegate
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        startupItems.onClose = { [weak self] window in self?.leaveDockIfNothingOpen(closing: window) }
+        for controller in [startupItems, privacy] {
+            controller.onClose = { [weak self] window in self?.leaveDockIfNothingOpen(closing: window) }
+        }
         buildStatusItem()
         startStatusTimer()
         runCheck(showDashboard: false)
@@ -46,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// Back to a menu-bar-only app (no Dock icon) once the last window closes.
     private func leaveDockIfNothingOpen(closing: NSWindow) {
-        let stillOpen = [dashboardWindow, startupItems.window].compactMap { $0 }
+        let stillOpen = [dashboardWindow, startupItems.window, privacy.window].compactMap { $0 }
             .contains { $0 !== closing && ($0.isVisible || $0.isMiniaturized) }
         if !stillOpen {
             NSApp.setActivationPolicy(.accessory)
@@ -73,6 +76,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let startupItem = NSMenuItem(title: "Scan Startup Items…", action: #selector(scanStartupItems), keyEquivalent: "")
         startupItem.target = self
         menu.addItem(startupItem)
+
+        let privacyItem = NSMenuItem(title: "Scan Privacy Permissions…", action: #selector(scanPrivacy), keyEquivalent: "")
+        privacyItem.target = self
+        menu.addItem(privacyItem)
 
         let clearItem = NSMenuItem(title: "Clear Alerts", action: #selector(clearAlerts), keyEquivalent: "")
         clearItem.target = self
@@ -121,6 +128,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func scanStartupItems() {
         startupItems.show()
+    }
+
+    @objc func scanPrivacy() {
+        privacy.show()
     }
 
     @objc func clearAlerts() {

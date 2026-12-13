@@ -39,7 +39,7 @@ swift run MenuBarSecurityMonitor
 
 ```bash
 scripts/make-app.sh            # tests, release build, ./build/MenuBarSecurityMonitor.app (ad-hoc signed)
-scripts/make-app.sh --install  # also copies it to ~/Applications and launches it
+scripts/make-app.sh --install  # installs to /Applications/Utilities (asks for your password)
 ```
 
 Then choose **Launch at Login** from the menu bar icon (macOS 13+; only shown when running as an `.app`).
@@ -48,6 +48,9 @@ Re-run `--install` after code changes; macOS may ask you to re-approve the login
 
 > Note: requires macOS 12+ and a display (GUI). Reading the system log requires an administrator account;
 > otherwise the dashboard shows that failed-auth data is unavailable.
+
+The startup and privacy scans only run from the installed app in
+`/Applications/Utilities`, so under `swift run` they refuse.
 
 ## Tests
 

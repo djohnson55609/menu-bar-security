@@ -53,7 +53,7 @@ private let sample = """
 }
 
 @Test func givesTheScannerAFixedEnvironment() {
-    #expect(StartupScan.environment(home: "/Users/a")
+    #expect(ScriptRunner.environment(home: "/Users/a")
             == ["HOME": "/Users/a", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"])
 }
 

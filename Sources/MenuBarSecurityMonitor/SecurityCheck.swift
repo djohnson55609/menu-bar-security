@@ -84,7 +84,8 @@ final class SecurityCheck {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
-        if let environment { process.environment = environment }
+        // Never pass on whatever the app itself was started with.
+        process.environment = environment ?? ScriptRunner.environment()
 
         let stdoutPipe = Pipe()
         process.standardOutput = stdoutPipe

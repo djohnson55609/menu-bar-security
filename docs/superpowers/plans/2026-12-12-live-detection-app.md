@@ -13,10 +13,18 @@ reported as it appears.
 
 ## Design
 - The build script copies both tools into the app's Resources.
-- The app runs `/usr/bin/python3 -E -s -B <tool>.py --json`. Not `-I`: on
-  Python 3.9 it drops the script's folder, so the tools cannot import themselves.
-- Install to `/Applications`, owned by root, so that another program cannot
-  swap the scripts and borrow Full Disk Access while it is on.
+- The app runs the Command Line Tools `python3 -E -s -B <tool>.py --json`
+  (not the `/usr/bin` shim, and not `-I`, which drops the script's folder),
+  with a fixed environment. Both scans go through `ScriptRunner`.
+- Hardened runtime, one fixed script path, and the home folder from the account
+  database. See Lesson 2 for why.
+- Protect the scripts from being swapped (Full Disk Access follows the app's
+  identity, and for an ad-hoc app that does not change when a script does):
+  - install to `/Applications/Utilities`, which only root can write
+    (`/Applications` is writable by any admin account);
+  - before the privacy scan, the app checks its own signature seal;
+  - the privacy scan runs only from that install location, so a copy refuses;
+  - Full Disk Access stays off except while auditing.
 - Watched: `~/Library/LaunchAgents`, `/Library/LaunchAgents`,
   `/Library/LaunchDaemons`. A change triggers `pershunt --only launchd --diff`
   against the accepted baseline, then a notification.

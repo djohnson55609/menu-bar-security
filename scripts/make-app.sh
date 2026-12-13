@@ -2,7 +2,7 @@
 # Builds MenuBarSecurityMonitor.app from the SwiftPM package.
 #
 #   scripts/make-app.sh            # build into ./build/
-#   scripts/make-app.sh --install  # build, then copy to ~/Applications and launch
+#   scripts/make-app.sh --install  # build, then install to /Applications/Utilities (sudo)
 set -euo pipefail
 
 APP_NAME="MenuBarSecurityMonitor"
@@ -12,7 +12,8 @@ VERSION="1.0"
 
 ROOT="${0:A:h:h}"
 APP="$ROOT/build/$APP_NAME.app"
-INSTALL_DIR="$HOME/Applications"
+# Only root can write here, so the bundled scripts cannot be swapped later.
+INSTALL_DIR="/Applications/Utilities"
 
 cd "$ROOT"
 
@@ -28,9 +29,11 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/$APP_NAME"
 
-# The scanner ships inside the app, so the app runs exactly this copy.
-mkdir -p "$APP/Contents/Resources/pershunt"
-cp "$ROOT"/../pershunt/*.py "$APP/Contents/Resources/pershunt/"
+# The scanners ship inside the app, so the app runs exactly these copies.
+for tool in pershunt tccaudit; do
+    mkdir -p "$APP/Contents/Resources/$tool"
+    cp "$ROOT"/../$tool/*.py "$APP/Contents/Resources/$tool/"
+done
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -53,18 +56,33 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 echo "==> Ad-hoc signing"
-codesign --force --sign - --timestamp=none "$APP"
+# The hardened runtime stops other programs injecting libraries into the app.
+codesign --force --sign - --options runtime --timestamp=none "$APP"
 codesign --verify --strict "$APP"
+# Remember exactly what was built: build/ is writable while sudo waits for you.
+cdhash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
+BUILT="$(cdhash "$APP")"
+[[ -n "$BUILT" ]] || { echo "Could not read the signature" >&2; exit 1; }
 
 echo "Built: $APP"
 
 if [[ "${1:-}" == "--install" ]]; then
-    echo "==> Installing to $INSTALL_DIR"
+    DEST="$INSTALL_DIR/$APP_NAME.app"
+    echo "==> Installing to $INSTALL_DIR (asks for your password)"
     pkill -x "$APP_NAME" 2>/dev/null || true
-    mkdir -p "$INSTALL_DIR"
-    rm -rf "$INSTALL_DIR/$APP_NAME.app"
-    cp -R "$APP" "$INSTALL_DIR/"
-    open "$INSTALL_DIR/$APP_NAME.app"
-    echo "Installed and launched: $INSTALL_DIR/$APP_NAME.app"
+    sudo rm -rf "$DEST"
+    sudo cp -R "$APP" "$DEST"
+    sudo chown -R root:wheel "$DEST"
+    sudo chmod -R go-w "$DEST"
+    if ! codesign --verify --strict "$DEST" || [[ "$(cdhash "$DEST")" != "$BUILT" ]]; then
+        sudo rm -rf "$DEST"
+        echo "The installed app is not what was built, so it was removed." >&2
+        echo "Something may have changed build/ during the install." >&2
+        exit 1
+    fi
+    # The copy from earlier versions, which anything running as you could edit.
+    rm -rf "$HOME/Applications/$APP_NAME.app"
+    open "$DEST"
+    echo "Installed and launched: $DEST"
     echo "Enable 'Launch at Login' from the menu bar icon."
 fi

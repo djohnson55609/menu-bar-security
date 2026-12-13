@@ -80,12 +80,6 @@ enum StartupScan {
         text.count > longText ? "[\(text.count) chars] \(text)" : text
     }
 
-    /// The scanner finds tools on PATH and `python3` honours DEVELOPER_DIR, so
-    /// it gets a fixed environment instead of whatever the app inherited.
-    static func environment(home: String = NSHomeDirectory()) -> [String: String] {
-        ["HOME": home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
-    }
-
     static func summary(_ report: StartupReport, time: String) -> String {
         var lines: [String] = []
         if !report.failed.isEmpty {
@@ -127,19 +121,15 @@ enum StartupScan {
     }
 
     static func run() throws -> StartupReport {
-        guard let script = Bundle.main.resourceURL?.appendingPathComponent("pershunt/pershunt.py"),
-              FileManager.default.fileExists(atPath: script.path) else {
-            throw Failure(errorDescription: "pershunt is not inside the app. Build it with scripts/make-app.sh.")
+        // Refuse up front; the runner checks again before every script.
+        if let reason = AppGuard.currentRefusal() {
+            throw Failure(errorDescription: reason)
         }
         var rows: [StartupRow] = []
         var skipped: [String] = []
         var failed: [String] = []
         for check in checks {
-            let result = try SecurityCheck.runTool(
-                "/usr/bin/python3",
-                ["-E", "-s", "-B", script.path, "--only", check, "--json"],
-                timeout: timeout,
-                environment: environment())
+            let result = try ScriptRunner.run("pershunt", ["--only", check, "--json"], timeout: timeout)
             guard !result.timedOut, result.status == 0 else {
                 failed.append("\(check): " + (result.timedOut ? "timed out" : "failed (exit \(result.status))"))
                 continue
