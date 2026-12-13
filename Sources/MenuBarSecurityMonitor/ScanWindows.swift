@@ -57,7 +57,10 @@ extension ScanWindowController {
             table.accept = (
                 question: "\(report.rows.count) items, \(report.rows.filter(\.isFlagged).count) flagged. "
                     + "Anything accepted will no longer show as new.\(replacing)",
-                save: { try Baseline(saved: Date(), rows: report.rows).save(to: Baseline.file) })
+                save: {
+                    let fingerprint = try Baseline(saved: Date(), rows: report.rows).save(to: Baseline.file)
+                    NotificationCenter.default.post(name: .baselineAccepted, object: fingerprint)
+                })
         }
         return table
     }

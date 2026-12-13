@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private let startupItems = ScanWindowController.startupItems()
     private let privacy = ScanWindowController.privacyPermissions()
+    private let startupWatch = StartupWatch()
 
     // Security checks run serially on this queue, never on the main thread.
     private let checkQueue = DispatchQueue(label: "security-check", qos: .utility)
@@ -38,6 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         buildStatusItem()
         startStatusTimer()
+        startupWatch.onUpdate = { [weak self] in self?.updateStatusItem() }
+        startupWatch.onOpen = { [weak self] in self?.startupItems.show() }
+        startupWatch.start()
         runCheck(showDashboard: false)
     }
 
@@ -203,12 +207,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func updateStatusItem() {
         guard let button = statusItem?.button else { return }
         let alertCount = alerts.count
-        let hasAlerts = alertCount > 0
+        let total = alertCount + startupWatch.count
+        let hasAlerts = total > 0 || startupWatch.needsAttention
         button.image = NSImage(
             systemSymbolName: hasAlerts ? "exclamationmark.triangle.fill" : "shield.fill",
             accessibilityDescription: hasAlerts ? "Security alerts" : "Security Monitor"
         )
-        button.title = hasAlerts ? " \(alertCount)" : ""
+        button.title = total > 0 ? " \(total)" : ""
 
         var tip = "Menu Bar Security Monitor"
         if let report = lastReport {
@@ -216,7 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             tip += "\nFailed auth attempts (last hour): \(alertCount)"
             if report.logAccessError != nil { tip += "\n⚠︎ System log unavailable" }
         }
-        button.toolTip = tip
+        button.toolTip = tip + "\n" + startupWatch.statusLines
     }
 
     // MARK: - Dashboard

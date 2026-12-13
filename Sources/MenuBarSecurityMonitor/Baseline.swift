@@ -43,16 +43,24 @@ struct Baseline: Codable {
         var info = stat()
         if lstat(url.path, &info) != 0 && errno == ENOENT { return nil }
         let data = try Data(contentsOf: url)
-        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         guard try JSONDecoder().decode(Header.self, from: data).version == currentVersion else { throw Outdated() }
-        return (try JSONDecoder().decode(Baseline.self, from: data), String(digest.prefix(12)))
+        return (try JSONDecoder().decode(Baseline.self, from: data), fingerprint(data))
     }
 
-    func save(to url: URL) throws {
+    private static func fingerprint(_ data: Data) -> String {
+        String(SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined().prefix(12))
+    }
+
+    /// Returns the fingerprint of what was written. Reading the file back would
+    /// trust whatever replaced it in between.
+    @discardableResult
+    func save(to url: URL) throws -> String {
         let manager = FileManager.default
         try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+        let data = try JSONEncoder().encode(self)
+        try data.write(to: url, options: .atomic)
         try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        return Self.fingerprint(data)
     }
 
     /// New, changed and removed items first, then the rest in the order given.
