@@ -68,3 +68,30 @@ private let sample = """
     let fine = StartupReport(rows: [], skipped: [], failed: [])
     #expect(StartupScan.summary(fine, time: "now").hasPrefix("0 items, 0 flagged."))
 }
+
+private let files = """
+{"sections": [{"key": "shell", "title": "Shell startup files", "explanation": "x", "skipped": "",
+  "findings": [], "files": [{"path": "/Users/a/.zshrc", "fingerprint": "abc"}]},
+ {"key": "user-launchagents", "title": "User LaunchAgents", "explanation": "x", "skipped": "",
+  "findings": [{"source": "/a/com.x.plist", "name": "com.x.plist", "program": "/x", "arguments": [],
+   "trigger": "", "runs_as": "user", "signature": "", "signer": "S", "flags": [], "error": "",
+   "detail": "", "fingerprint": "f1"}]}]}
+"""
+
+@Test func listsWholeStartupFilesAndKeepsWhatComparisonNeeds() throws {
+    let rows = try StartupScan.parse(Data(files.utf8)).rows
+    #expect(rows.map(\.name) == [".zshrc", "com.x.plist"])
+    #expect(rows[0].fingerprint == "abc")
+    #expect(rows[0].check == "shell")
+    #expect(rows[1].fingerprint == "f1")
+    #expect(rows[1].signer == "S")
+    #expect(rows[1].label == "com.x.plist")  // a real label may end in .plist
+}
+
+@Test func saysIncompleteWhenASectionWasNotRead() {
+    var report = StartupReport(rows: [], skipped: ["User LaunchAgents: denied"])
+    report.missing = ["user-launchagents"]
+    let text = StartupScan.summary(report, time: "now", comparison: "0 new")
+    #expect(text.hasPrefix("INCOMPLETE: User LaunchAgents: denied"))
+    #expect(text.split(separator: "\n")[1] == "0 new")
+}

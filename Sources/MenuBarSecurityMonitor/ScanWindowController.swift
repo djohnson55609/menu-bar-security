@@ -6,6 +6,8 @@ struct ScanTable {
     /// Extra text for each row, shown with its cells when the row is selected.
     let details: [String]
     let status: String
+    /// Set only when this result is complete enough to save as the baseline.
+    var accept: (question: String, save: () throws -> Void)? = nil
 }
 
 /// A results window: a status line, a table, the selected row in full, buttons.
@@ -15,6 +17,8 @@ final class ScanWindowController: NSObject, NSTableViewDataSource, NSTableViewDe
     private let columns: [(title: String, width: CGFloat)]
     private let perform: () throws -> ScanTable
     private let extraButton: (title: String, open: URL)?
+    private let canAccept: Bool
+    private let acceptButton = NSButton(title: "Accept as Baseline…", target: nil, action: nil)
 
     private var result = ScanTable(rows: [], details: [], status: "")
     private var isScanning = false
@@ -28,10 +32,12 @@ final class ScanWindowController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     init(title: String, columns: [(title: String, width: CGFloat)],
          extraButton: (title: String, open: URL)? = nil,
+         canAccept: Bool = false,
          perform: @escaping () throws -> ScanTable) {
         self.title = title
         self.columns = columns
         self.extraButton = extraButton
+        self.canAccept = canAccept
         self.perform = perform
     }
 
@@ -52,6 +58,7 @@ final class ScanWindowController: NSObject, NSTableViewDataSource, NSTableViewDe
         guard !isScanning else { return }
         isScanning = true
         button.isEnabled = false
+        acceptButton.isEnabled = false
         status.stringValue = "Scanning…"
         let perform = self.perform
         DispatchQueue.global(qos: .userInitiated).async {
@@ -70,9 +77,27 @@ final class ScanWindowController: NSObject, NSTableViewDataSource, NSTableViewDe
             result = ScanTable(rows: [], details: [], status: "Scan failed: \(error.localizedDescription)")
         }
         status.stringValue = result.status
+        acceptButton.isEnabled = result.accept != nil
         table.deselectAll(nil)
         table.reloadData()
         showDetail()
+    }
+
+    /// Saves exactly what is on screen, after you confirm.
+    @objc private func acceptBaseline() {
+        guard let accept = result.accept else { return }
+        let alert = NSAlert()
+        alert.messageText = "Accept these as the baseline?"
+        alert.informativeText = accept.question
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Accept")
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        do {
+            try accept.save()
+            scan()
+        } catch {
+            status.stringValue = "Could not save the baseline: \(error.localizedDescription)"
+        }
     }
 
     @objc private func openExtra() {
@@ -116,6 +141,11 @@ final class ScanWindowController: NSObject, NSTableViewDataSource, NSTableViewDe
         button.target = self
         button.action = #selector(scan)
         var buttons = [button]
+        if canAccept {
+            acceptButton.target = self
+            acceptButton.action = #selector(acceptBaseline)
+            buttons.append(acceptButton)
+        }
         if let extraButton {
             buttons.append(NSButton(title: extraButton.title, target: self, action: #selector(openExtra)))
         }

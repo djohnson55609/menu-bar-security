@@ -1,7 +1,7 @@
 import Foundation
 
 /// One autostart item, ready to show in the results table.
-struct StartupRow: Equatable {
+struct StartupRow: Equatable, Codable {
     let name: String
     let runs: String
     let trigger: String
@@ -10,6 +10,13 @@ struct StartupRow: Equatable {
     let flags: String
     let location: String
     let source: String
+    /// pershunt's section key, e.g. "user-launchagents".
+    let check: String
+    /// Exactly what launchd calls a launch item (`name` is cleaned for display).
+    var label = ""
+    var signer = ""
+    /// pershunt's hash of the files and raw command behind the item.
+    var fingerprint = ""
     var isFlagged: Bool { !flags.isEmpty }
 }
 
@@ -18,6 +25,8 @@ struct StartupReport {
     let skipped: [String]
     /// Checks that did not run at all, so the table is missing items.
     var failed: [String] = []
+    /// Which of `StartupScan.checks` are missing some or all of their items.
+    var missing: Set<String> = []
 }
 
 /// Runs the bundled `pershunt` and turns its JSON into table rows.
@@ -36,9 +45,15 @@ enum StartupScan {
 
     private struct Output: Decodable {
         struct Section: Decodable {
+            let key: String
             let title: String
             let skipped: String
             let findings: [Finding]
+            let files: [File]?
+        }
+        struct File: Decodable {
+            let path: String
+            let fingerprint: String
         }
         struct Finding: Decodable {
             let source: String
@@ -51,6 +66,8 @@ enum StartupScan {
             let flags: [String]
             let error: String
             let detail: String
+            let signer: String?
+            let fingerprint: String?
         }
         let sections: [Section]
     }
@@ -80,30 +97,52 @@ enum StartupScan {
         text.count > longText ? "[\(text.count) chars] \(text)" : text
     }
 
-    static func summary(_ report: StartupReport, time: String) -> String {
+    /// `comparison` is the line about the baseline. INCOMPLETE always comes first.
+    static func summary(_ report: StartupReport, time: String, comparison: String? = nil) -> String {
         var lines: [String] = []
-        if !report.failed.isEmpty {
-            lines.append("INCOMPLETE: \(report.failed.joined(separator: "; ")). Items are missing from this list.")
+        let gaps = report.failed + report.skipped
+        if !report.failed.isEmpty || !report.missing.isEmpty {
+            lines.append("INCOMPLETE: \(gaps.joined(separator: "; ")). Items are missing from this list.")
         }
+        if let comparison { lines.append(comparison) }
         let flagged = report.rows.filter(\.isFlagged).count
         lines.append("\(report.rows.count) items, \(flagged) flagged. Scanned \(time). Flags are hints, not verdicts.")
         lines.append(notChecked)
-        lines += report.skipped.map { "Skipped: \($0)" }
+        if lines.first?.hasPrefix("INCOMPLETE") != true {
+            lines += report.skipped.map { "Skipped: \($0)" }
+        }
         return lines.joined(separator: "\n")
+    }
+
+    static func check(forSection key: String) -> String {
+        key.contains("launch") ? "launchd" : key
     }
 
     static func parse(_ data: Data) throws -> StartupReport {
         let output = try JSONDecoder().decode(Output.self, from: data)
         var rows: [StartupRow] = []
         var skipped: [String] = []
+        var missing: Set<String> = []
         for section in output.sections {
             if !section.skipped.isEmpty {
                 skipped.append(clean("\(section.title): \(section.skipped)"))
+                missing.insert(section.key)
+            }
+            for file in section.files ?? [] {
+                rows.append(StartupRow(
+                    name: clean((file.path as NSString).lastPathComponent),
+                    runs: "whole file (any change counts)", trigger: "", runsAs: "", signature: "",
+                    flags: "", location: clean(section.title), source: clean(file.path),
+                    check: section.key, fingerprint: file.fingerprint))
             }
             for finding in section.findings {
                 // Show the whole command: "/bin/bash" alone hides the script.
                 let command = ([finding.program].compactMap { $0 } + finding.arguments).joined(separator: " ")
                 let problems = finding.flags + (finding.error.isEmpty ? [] : [finding.error])
+                // pershunt falls back to the file name when a plist cannot be read.
+                let fileName = (finding.source as NSString).lastPathComponent
+                let label = !finding.error.isEmpty && finding.name == fileName && fileName.hasSuffix(".plist")
+                    ? String(fileName.dropLast(6)) : finding.name
                 rows.append(StartupRow(
                     name: clean(finding.name),
                     runs: clean(command.isEmpty ? finding.detail : command),
@@ -112,12 +151,17 @@ enum StartupScan {
                     signature: clean(finding.signature),
                     flags: clean(problems.joined(separator: "; ")),
                     location: clean(section.title),
-                    source: clean(finding.source)
+                    source: clean(finding.source),
+                    check: section.key,
+                    label: label,
+                    signer: clean(finding.signer ?? ""),
+                    fingerprint: finding.fingerprint ?? ""
                 ))
             }
         }
         // Flagged items first, otherwise in the order pershunt reported them.
-        return StartupReport(rows: rows.filter(\.isFlagged) + rows.filter { !$0.isFlagged }, skipped: skipped)
+        return StartupReport(rows: rows.filter(\.isFlagged) + rows.filter { !$0.isFlagged }, skipped: skipped,
+                             missing: missing)
     }
 
     static func run() throws -> StartupReport {
@@ -128,16 +172,20 @@ enum StartupScan {
         var rows: [StartupRow] = []
         var skipped: [String] = []
         var failed: [String] = []
+        var missing: Set<String> = []
         for check in checks {
             let result = try ScriptRunner.run("pershunt", ["--only", check, "--json"], timeout: timeout)
             guard !result.timedOut, result.status == 0 else {
+                missing.insert(check)
                 failed.append("\(check): " + (result.timedOut ? "timed out" : "failed (exit \(result.status))"))
                 continue
             }
             let report = try parse(result.stdout)
             rows += report.rows
             skipped += report.skipped
+            missing.formUnion(report.missing)
         }
-        return StartupReport(rows: rows.filter(\.isFlagged) + rows.filter { !$0.isFlagged }, skipped: skipped, failed: failed)
+        return StartupReport(rows: rows.filter(\.isFlagged) + rows.filter { !$0.isFlagged }, skipped: skipped, failed: failed,
+                             missing: missing)
     }
 }
