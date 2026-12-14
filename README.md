@@ -1,41 +1,55 @@
 # Menu Bar Security Monitor
 
-A tiny macOS menu bar app that runs security checks and shows the results.
+A macOS menu bar app that tells you when something new is set to run on your
+Mac, and shows which apps hold privacy permissions. It runs as your own user,
+with no root and no third-party libraries.
 
-## Status
-
-🚧 Early scaffold / feature-in-progress.
+It is a learning project: built lesson by lesson, then attacked to find out
+what it misses. [What it does not catch](#what-it-does-not-catch) is part of
+the result.
 
 ## What it does
 
-- **Menu bar status item** with a shield icon (or warning icon when there are failed auth attempts).
-- **Run Security Check…** — runs the full check and opens the dashboard.
-- **Open Dashboard** — opens the dashboard window any time.
-- **Clear Alerts** — dismisses the current failed-auth alerts.
-- **Real-time monitoring** — automatically re-runs the check every 30 seconds in the background and updates the status item / dashboard.
-- **Richer checks**:
-  - Listening TCP ports for all processes, including root-owned ones (via `netstat -anv`).
-  - Failed sshd authentication attempts from the last hour (via `log show --style json --predicate 'process BEGINSWITH "sshd"'`), de-duplicated across checks and kept for an hour.
-- **Dashboard window** — shows listening ports and failed auth attempts, with a "Run Security Check" button.
+| Feature | What you get |
+|---|---|
+| **Startup watching** | A notification when a launch agent or daemon, a shell startup file or a cron job differs from the baseline you accepted |
+| **Scan Startup Items** | A table of what starts automatically: the command, when it runs, its signature, whether it is running, and flags such as "unsigned program" |
+| **Scan Privacy Permissions** | A table of the apps holding permissions such as Full Disk Access, with their risk and signature |
+| **Dashboard** | Listening TCP ports, and failed `sshd` logins from the last hour, refreshed every 30 seconds |
 
-## How it works
+The shield in the menu bar becomes a warning triangle when something needs a
+look. Flags are hints, not verdicts.
 
-1. `AppDelegate` owns the `NSStatusItem`, the auto-refresh timer, and the dashboard window. Checks run on a background queue; the UI is updated on the main thread.
-2. `SecurityCheck` runs `netstat` (listening ports) and `/usr/bin/log show` (failed auth) with a timeout, then combines results into a `SecurityReport`.
-3. `AlertTracker` accumulates failed auth attempts across checks so alerts don't vanish on the next refresh.
-4. `ListeningPort` models a listening endpoint; `FailedAuthAttempt` models an auth failure.
+The app does not remove or disable anything it finds.
 
-## Startup watching
+## How startup watching works
 
-The app compares launch items, shell startup files and cron with a baseline you
-accept. It checks when a launch folder or shell file is written to, and every 5
-minutes. Files that a shell startup file loads with `source` or `.` are
-included, one level deep, when the name is written out (`~/`, `$HOME/` or a
-full path), even if the file does not exist yet.
+1. You scan, read the list and **accept it as your baseline**.
+2. The app watches the three launch folders and your shell startup files, and
+   checks again when one is written to. It also checks every 5 minutes, for
+   changes those events do not show, such as a rewritten script or a new cron
+   job.
+3. You are told about anything new, changed or removed. It compares the plist,
+   the program and file arguments by content, so editing a script behind an
+   unchanged command still counts.
+
+It also tells you when:
+
+- a launch or shell file appears and vanishes between two checks;
+- a shell file is written to, even if it has already been put back;
+- the baseline changes without you accepting it, while the app is running;
+- a check fails or is incomplete, so that silence does not look like safety.
+
+Files loaded by a shell startup file with `source` or `.` are included, one
+level deep, when the name is written out (`~/`, `$HOME/` or a full path), even
+if the file does not exist yet.
+
+Your own editor or an installer saving a shell file will also raise an alert.
 
 ## What it does not catch
 
-The app runs as you, with no root. Anything else running as you can get past it.
+Anything running as you can get past a monitor that also runs as you. These
+were found by attacking the app and by independent code review.
 
 | Attack | Why it works |
 |---|---|
@@ -52,40 +66,66 @@ Keeping a second copy of the fingerprint would not fix the baseline swap: the
 same attacker can write both. Stopping these needs something your account cannot
 change, such as a root-owned monitor or logs sent to another machine.
 
-A shell file that is written to but matches the baseline is reported too, so
-your own editor or installer can trigger that alert.
+## Protecting Full Disk Access
 
-## Building / running
+The privacy scan needs Full Disk Access, and whatever the app runs inherits it.
+So:
 
-No Xcode required — SwiftPM + Command Line Tools is enough:
+- the app is installed in `/Applications/Utilities`, which only root can write;
+- before running a scanner it checks that the installed copy is root-owned,
+  matches its signature and uses the hardened runtime;
+- scanners get a fixed interpreter path and environment, and the home folder
+  comes from the account database, not from `$HOME`.
+
+Turn Full Disk Access on only while auditing: enable it, quit and reopen the
+app, scan, then switch it off. Without it the scan says it is incomplete.
+
+## Install
+
+You need:
+
+- macOS 13 or later for **Launch at Login** (macOS 12 runs the rest);
+- Apple's Command Line Tools, for Swift and Python (Xcode is not needed);
+- the two scanners, [`pershunt`](../pershunt) and [`tccaudit`](../tccaudit), in
+  folders next to this one. The build copies them into the app.
 
 ```bash
-cd /Users/alice/Projects/menu-bar-security
-swift build
-swift run MenuBarSecurityMonitor
+scripts/make-app.sh --install
 ```
 
-### As a real menu bar app (recommended)
+This runs the tests, builds and ad-hoc signs the app, and installs it to
+`/Applications/Utilities` (asks for your password). Then:
 
-```bash
-scripts/make-app.sh            # tests, release build, ./build/MenuBarSecurityMonitor.app (ad-hoc signed)
-scripts/make-app.sh --install  # installs to /Applications/Utilities (asks for your password)
-```
+1. Allow notifications when asked.
+2. Choose **Launch at Login** from the shield menu. Without it, nothing is
+   watching after a restart.
+3. Open **Scan Startup Items**, check each entry and accept the baseline.
 
-Then choose **Launch at Login** from the menu bar icon (macOS 13+; only shown when running as an `.app`).
-If macOS asks for approval, allow it under System Settings → General → Login Items.
-Re-run `--install` after code changes; macOS may ask you to re-approve the login item since ad-hoc signatures change on each build.
+Run the install again after code changes. macOS may ask you to approve the
+login item again, because an ad-hoc signature changes with each build.
 
-> Note: requires macOS 12+ and a display (GUI). Reading the system log requires an administrator account;
-> otherwise the dashboard shows that failed-auth data is unavailable.
+Reading the system log for failed logins needs an administrator account.
 
-The startup and privacy scans only run from the installed app in
-`/Applications/Utilities`, so under `swift run` they refuse.
-
-## Tests
-
-Tests use Swift Testing, which ships with the Command Line Tools (Swift 6+), so no Xcode is needed:
+## Development
 
 ```bash
 swift test
+scripts/make-app.sh
 ```
+
+The first runs the app's tests. The second also builds `./build/`, without
+installing. The scans refuse to run from anywhere but the installed copy, so
+under `swift run` only the dashboard works.
+
+| Part | Role |
+|---|---|
+| `AppDelegate` | Menu bar item, menu and dashboard |
+| `StartupWatch`, `FolderWatcher`, `ShellFiles` | What is watched and when to check |
+| `PersistenceMonitor` | Decides what is worth a notification |
+| `Baseline` | Saves what you accepted and compares against it |
+| `StartupScan`, `PrivacyScan`, `ScriptRunner` | Run the bundled scanners and read their JSON |
+| `AppGuard` | Refuses to run scanners from a copy that could have been changed |
+| `SecurityCheck` | Listening ports and failed logins |
+
+The [`lessons`](lessons) folder holds the hands-on exercise behind each stage,
+ending with the attacks in [lesson 5](lessons/05-attack-it.md).
