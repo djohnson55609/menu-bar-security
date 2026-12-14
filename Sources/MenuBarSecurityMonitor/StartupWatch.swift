@@ -6,8 +6,8 @@ extension Notification.Name {
     static let baselineAccepted = Notification.Name("baselineAccepted")
 }
 
-/// Checks startup items when the launch folders change, and every few minutes
-/// for what no folder shows: rewritten scripts, shell files and cron.
+/// Checks startup items when the launch folders or shell files change, and every
+/// few minutes for what neither shows: rewritten scripts and cron.
 final class StartupWatch: NSObject, UNUserNotificationCenterDelegate {
 
     static let interval: TimeInterval = 300
@@ -25,6 +25,12 @@ final class StartupWatch: NSObject, UNUserNotificationCenterDelegate {
 
     private var monitor = PersistenceMonitor()
     private var watcher: FolderWatcher?
+    private var shellWatcher: FolderWatcher?
+    /// Path an event may name → the shell files it affects.
+    private var shellNames: [String: [String]] = [:]
+    private var shellFolders: [String] = []
+    /// Shell files named by events since the last check began.
+    private var touchedShell: Set<String> = []
     private var timer: Timer?
     private var isChecking = false
     private var checkAgain = false
@@ -64,6 +70,7 @@ final class StartupWatch: NSObject, UNUserNotificationCenterDelegate {
         }
         watching = watcher.start()
         self.watcher = watcher
+        watchShellFiles([])
         let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in self?.check() }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
@@ -90,11 +97,30 @@ final class StartupWatch: NSObject, UNUserNotificationCenterDelegate {
         check()
     }
 
+    private func watchShellFiles(_ rows: [StartupRow]) {
+        shellNames = ShellFiles.watched(home: ScriptRunner.accountHome(), rows: rows)
+        let folders = ShellFiles.folders(shellNames)
+        guard folders != shellFolders || shellWatcher == nil else { return }
+        shellFolders = folders
+        // The home folder is busy, so only the shell files themselves count.
+        let watcher = FolderWatcher(paths: folders) { [weak self] paths in
+            DispatchQueue.main.async { self?.shellChanged(paths) }
+        }
+        shellWatcher = watcher.start() ? watcher : nil
+    }
+
+    private func shellChanged(_ paths: [String]) {
+        let named = paths.flatMap { shellNames[$0] ?? [] }
+        guard !named.isEmpty else { return }
+        touchedShell.formUnion(named)
+        check()
+    }
+
     func check() {
         // A change that arrives during a check is looked at afterwards.
         guard !isChecking else { checkAgain = true; return }
         isChecking = true
-        watching = watcher?.refresh() ?? false
+        watching = (watcher?.refresh() ?? false) && (shellWatcher?.refresh() ?? false)
         center?.getNotificationSettings { [weak self] settings in
             DispatchQueue.main.async {
                 self?.notificationsOff = settings.authorizationStatus == .denied
@@ -103,21 +129,35 @@ final class StartupWatch: NSObject, UNUserNotificationCenterDelegate {
         }
         let named = touched
         touched = []
+        let shellNamed = touchedShell
+        touchedShell = []
         DispatchQueue.global(qos: .utility).async {
             let result = Result { try StartupScan.run() }
-            DispatchQueue.main.async { self.finish(result, touched: named) }
+            DispatchQueue.main.async { self.finish(result, touched: named, shell: shellNamed) }
         }
     }
 
-    private func finish(_ result: Result<StartupReport, Error>, touched named: Set<String>) {
+    private func finish(_ result: Result<StartupReport, Error>, touched named: Set<String>,
+                        shell: Set<String>) {
         // The baseline is read here, on the main thread, where it is also saved.
         let state = Self.assess(result, baseline: Baseline.file, folders: Self.folders)
         var alerts = monitor.evaluate(state)
         if case .noBaseline = state { hasNoBaseline = true } else { hasNoBaseline = false }
-        let rows = (try? result.get())?.rows ?? []
+        let report = try? result.get()
+        let rows = report?.rows ?? []
+        let sawShell = report.map { !$0.missing.contains("shell") } ?? false
         let known = (try? Baseline.load(from: Baseline.file))?.baseline.rows.map(\.source) ?? []
         alerts += monitor.fleeting(touched: named, listed: Set(rows.map(\.source)), known: Set(known),
                                    exists: { FileManager.default.fileExists(atPath: $0) })
+        if sawShell, case .compared(_, let items, _) = state {
+            alerts += monitor.rewritten(touched: shell, items: items,
+                                        exists: { FileManager.default.fileExists(atPath: $0) })
+        } else {
+            // Not compared, so these writes are still unexplained.
+            touchedShell.formUnion(shell)
+        }
+        // A failed check lists nothing; keep watching what the last one found.
+        if sawShell { watchShellFiles(rows) }
         alerts.forEach(notify)
         lastChecked = Date()
         onUpdate?()
@@ -159,7 +199,9 @@ final class StartupWatch: NSObject, UNUserNotificationCenterDelegate {
         content.title = alert.title
         content.body = alert.body
         content.sound = .default
-        center?.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        // Repeated writes to one file replace their notification, not pile up.
+        let identifier = alert.title.hasPrefix("Shell file") ? alert.title + alert.body : UUID().uuidString
+        center?.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,

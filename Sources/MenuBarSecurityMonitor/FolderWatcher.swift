@@ -11,6 +11,7 @@ final class FolderWatcher {
     private let onChange: ([String]) -> Void
     private var resolved: [String] = []
     private var stream: FSEventStreamRef?
+    private let queue = DispatchQueue(label: "folder-watcher")
 
     init(paths: [String], latency: TimeInterval = 2, onChange: @escaping ([String]) -> Void) {
         self.paths = paths
@@ -19,7 +20,7 @@ final class FolderWatcher {
     }
 
     /// Events are matched against real paths: through a symlink, edits are missed.
-    private static func realPath(_ path: String) -> String {
+    static func realPath(_ path: String) -> String {
         if let resolved = realpath(path, nil) {
             defer { free(resolved) }
             return String(cString: resolved)
@@ -47,7 +48,7 @@ final class FolderWatcher {
         guard let stream = FSEventStreamCreate(nil, callback, &context, resolved as CFArray,
                                                FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
                                                latency, flags) else { return false }
-        FSEventStreamSetDispatchQueue(stream, DispatchQueue(label: "folder-watcher"))
+        FSEventStreamSetDispatchQueue(stream, queue)
         guard FSEventStreamStart(stream) else {
             FSEventStreamInvalidate(stream)
             FSEventStreamRelease(stream)
@@ -77,5 +78,6 @@ final class FolderWatcher {
         FSEventStreamInvalidate(stream)
         FSEventStreamRelease(stream)
         self.stream = nil
+        queue.sync {}  // let a callback that is running finish with `self`
     }
 }

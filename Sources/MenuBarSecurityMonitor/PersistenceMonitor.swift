@@ -23,6 +23,8 @@ struct PersistenceMonitor {
     private var problem: String?
     private var hasNoBaseline = false
     private var listedBefore: Set<String> = []
+    /// Files the last comparison raised a difference alert for.
+    private var newlyReported: Set<String> = []
 
     /// True if something is wrong with the checking itself or with the baseline.
     var needsAttention: Bool { baselineTampered || hasNoBaseline || problem != nil }
@@ -81,6 +83,28 @@ struct PersistenceMonitor {
         return [Alert(title: title, body: names.count > 3 ? "\(names.count) files, including \(shown)" : shown)]
     }
 
+    /// Shell files an event named that this check has not already alerted on:
+    /// changed and put back between checks, which comparing alone cannot see.
+    mutating func rewritten(touched: Set<String>, items: [Baseline.Marked],
+                            exists: (String) -> Bool) -> [Alert] {
+        let written: [(path: String, alert: Alert)] = touched.sorted().compactMap { path in
+            let found = items.filter { $0.row.check == "shell" && $0.row.source == path }
+            let name = Self.short((path as NSString).lastPathComponent, 60)
+            if found.isEmpty {
+                return exists(path) ? nil : (path, Alert(title: "Shell file appeared, then vanished", body: name))
+            }
+            guard !newlyReported.contains(path) else { return nil }
+            let state = found.allSatisfy { $0.change == .same }
+                ? "matches your baseline" : "still differs from your baseline"
+            return (path, Alert(title: "Shell file was written to",
+                                body: "\(name) \(state). If you did not just edit it, check what ran."))
+        }
+        guard written.count > 3 else { return written.map(\.alert) }
+        let shown = written.prefix(3).map { Self.short(($0.path as NSString).lastPathComponent, 40) }
+        return [Alert(title: "Shell files were written to",
+                      body: "\(written.count) files, including \(shown.joined(separator: ", "))")]
+    }
+
     /// Text from a startup item, made safe to show and short.
     private static func short(_ text: String, _ length: Int) -> String {
         let clean = StartupScan.clean(text)
@@ -103,6 +127,7 @@ struct PersistenceMonitor {
         let fresh = different.filter { !reported.contains(key($0)) }
         // Forget what has gone, so the same thing coming back is news again.
         reported = Set(different.map(key))
+        newlyReported = Set(fresh.map(\.row.source))
         outstanding = different.count
         // The name is whatever the item calls itself: keep it short so the file
         // and folder always show.
