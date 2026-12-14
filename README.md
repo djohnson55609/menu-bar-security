@@ -86,8 +86,9 @@ You need:
 
 - macOS 13 or later for **Launch at Login** (macOS 12 runs the rest);
 - Apple's Command Line Tools, for Swift and Python (Xcode is not needed);
-- the two scanners, [`pershunt`](../pershunt) and [`tccaudit`](../tccaudit), in
-  folders next to this one. The build copies them into the app.
+- the two scanners, [`pershunt`](https://github.com/djohnson55609/pershunt) and
+  [`tccaudit`](https://github.com/djohnson55609/tccaudit), cloned into folders
+  next to this one. The build copies them into the app.
 
 ```bash
 scripts/make-app.sh --install
