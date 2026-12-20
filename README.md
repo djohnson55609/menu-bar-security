@@ -91,6 +91,10 @@ You need:
   next to this one. The build copies them into the app.
 
 ```bash
+git clone https://github.com/djohnson55609/menu-bar-security.git
+git clone https://github.com/djohnson55609/pershunt.git
+git clone https://github.com/djohnson55609/tccaudit.git
+cd menu-bar-security
 scripts/make-app.sh --install
 ```
 
@@ -130,3 +134,7 @@ under `swift run` only the dashboard works.
 
 The [`lessons`](lessons) folder holds the hands-on exercise behind each stage,
 ending with the attacks in [lesson 5](lessons/05-attack-it.md).
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).
