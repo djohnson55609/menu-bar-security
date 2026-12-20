@@ -82,6 +82,8 @@ app, scan, then switch it off. Without it the scan says it is incomplete.
 
 ## Install
 
+**<ins>Read the source before you install: the install uses `sudo`, and you then give the app Full Disk Access.</ins>**
+
 You need:
 
 - macOS 13 or later for **Launch at Login** (macOS 12 runs the rest);
